@@ -23,11 +23,34 @@ jobs:
         with:
           gradle-version: '8.9'
 
+      - name: Restore signing key from GitHub Secrets
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ]; then
+            echo "::error::Signing secrets are missing. Add ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD (see README), then re-run this workflow."
+            exit 1
+          fi
+          # tolerate spaces / line breaks that sneak in when pasting
+          printf '%s' "$KEYSTORE_BASE64" | tr -d ' \t\r\n' | base64 -d > app/release.jks || {
+            echo "::error::ANDROID_KEYSTORE_BASE64 is not valid. Delete it and paste the long line from the secrets file again."; exit 1; }
+          keytool -list -keystore app/release.jks -storetype pkcs12 -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" > /dev/null 2>&1 || {
+            echo "::error::The key decoded, but ANDROID_KEYSTORE_PASSWORD or ANDROID_KEY_ALIAS doesn't match. Re-enter them exactly as in the secrets file."; exit 1; }
+          echo "Signing key OK"
+
       - name: Build APK
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: gradle assembleRelease --no-daemon --stacktrace
 
-      - name: Rename APK
-        run: cp app/build/outputs/apk/release/app-release.apk Lapit.apk
+      - name: Rename APK and remove the key file
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk Lapit.apk
+          rm -f app/release.jks
 
       - name: Upload APK (Actions artifact)
         uses: actions/upload-artifact@v4
